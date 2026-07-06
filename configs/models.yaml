@@ -54,7 +54,7 @@ training_defaults:
   # Early stopping (disabled automatically when --max_steps is set)
   early_stopping_enabled: true
   early_stopping_patience: 3
-  evaluation_strategy: epoch
+  eval_strategy: epoch
   save_strategy: epoch
   metric_for_best_model: eval_loss
   greater_is_better: false

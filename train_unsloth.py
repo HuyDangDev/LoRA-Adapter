@@ -6,14 +6,11 @@ Usage:
     # CPU data check
     python train_unsloth.py --test_cpu_data
 
-    # Single experiment via config
-    python train_unsloth.py --config configs/experiments/qwen2.5-3b_lora.yaml
+    # Full training with early stopping (max 15 epochs, stops if val loss plateaus)
+    python train_unsloth.py --model qwen2.5-1.5b --adapter dora
 
-    # Shortcut flags
-    python train_unsloth.py --model qwen2.5-3b --adapter lora
-
-    # Smoke test (60 steps)
-    python train_unsloth.py --config configs/experiments/qwen2.5-1.5b_lora.yaml --max_steps 60
+    # Smoke test on GPU (skips eval + early stopping)
+    python train_unsloth.py --model qwen2.5-1.5b --adapter dora --max_steps 10
 """
 
 from __future__ import annotations
@@ -40,10 +37,16 @@ def parse_args():
     parser.add_argument("--model", type=str, choices=["qwen2.5-1.5b", "qwen2.5-3b"], default=None)
     parser.add_argument("--adapter", type=str, choices=["lora", "dora", "tinylora"], default=None)
     parser.add_argument("--data_path", type=str, default=None)
+    parser.add_argument("--val_data_path", type=str, default=None)
     parser.add_argument("--test_cpu_data", action="store_true", help="Validate dataset on CPU only.")
-    parser.add_argument("--max_steps", type=int, default=None, help="Override training steps (smoke test).")
+    parser.add_argument("--max_steps", type=int, default=None, help="Smoke test: fixed steps, no early stopping.")
     parser.add_argument("--num_train_epochs", type=int, default=None)
     parser.add_argument("--load_in_4bit", action="store_true", help="Enable QLoRA 4-bit (fallback if OOM).")
+    parser.add_argument(
+        "--no_early_stopping",
+        action="store_true",
+        help="Train for full num_train_epochs without validation early stopping.",
+    )
     return parser.parse_args()
 
 
@@ -73,8 +76,15 @@ def resolve_experiment_config(args) -> dict:
     paths = models_cfg["paths"]
 
     data_path = args.data_path or paths["train_data"]
+    val_data_path = args.val_data_path or paths["val_data"]
     max_steps = args.max_steps if args.max_steps is not None else train_defaults["max_steps"]
     num_epochs = args.num_train_epochs if args.num_train_epochs is not None else train_defaults["num_train_epochs"]
+    smoke_test = max_steps > 0
+    early_stopping_enabled = (
+        train_defaults.get("early_stopping_enabled", True)
+        and not smoke_test
+        and not args.no_early_stopping
+    )
 
     return {
         "experiment_name": exp["experiment_name"],
@@ -100,6 +110,16 @@ def resolve_experiment_config(args) -> dict:
         "logging_steps": train_defaults["logging_steps"],
         "save_steps": train_defaults["save_steps"],
         "data_path": data_path,
+        "val_data_path": val_data_path,
+        "early_stopping_enabled": early_stopping_enabled,
+        "early_stopping_patience": train_defaults.get("early_stopping_patience", 3),
+        "evaluation_strategy": train_defaults.get("eval_strategy", train_defaults.get("evaluation_strategy", "epoch")),
+        "save_strategy": train_defaults.get("save_strategy", "epoch"),
+        "metric_for_best_model": train_defaults.get("metric_for_best_model", "eval_loss"),
+        "greater_is_better": train_defaults.get("greater_is_better", False),
+        "load_best_model_at_end": train_defaults.get("load_best_model_at_end", True),
+        "save_total_limit": train_defaults.get("save_total_limit", 2),
+        "smoke_test": smoke_test,
         "adapter_output_dir": exp["adapter_output_dir"],
         "checkpoint_dir": exp["checkpoint_dir"],
         "log_dir": exp["log_dir"],
@@ -148,41 +168,61 @@ def apply_adapter(model, cfg: dict):
     raise ValueError(f"Unknown adapter type: {adapter_type}")
 
 
+def load_json_dataset(path: Path):
+    if not path.exists():
+        raise FileNotFoundError(f"Dataset not found: {path}\nRun `python preprocess.py` first.")
+    return load_dataset("json", data_files=str(path), split="train")
+
+
 def main():
     args = parse_args()
     cfg = resolve_experiment_config(args)
 
     data_path = Path(cfg["data_path"])
+    val_data_path = Path(cfg["val_data_path"])
     if not data_path.is_absolute():
         data_path = ROOT / data_path
+    if not val_data_path.is_absolute():
+        val_data_path = ROOT / val_data_path
 
     print(f"=== Experiment: {cfg['experiment_name']} ===")
     print(f"  Model   : {cfg['model_id']}")
     print(f"  Adapter : {cfg['adapter_type']}")
-    print(f"  Data    : {data_path}")
+    print(f"  Train   : {data_path}")
+    print(f"  Val     : {val_data_path}")
 
-    dataset = load_dataset("json", data_files=str(data_path), split="train")
+    train_dataset = load_json_dataset(data_path)
 
     if args.test_cpu_data:
+        val_dataset = load_json_dataset(val_data_path)
         print("CPU data check passed.")
-        print(f"  Samples: {len(dataset)}")
-        print(f"  First example keys: {list(dataset[0].keys())}")
-        print(f"  First message roles: {[m['role'] for m in dataset[0]['messages']]}")
-        print("\nReady for GPU training on RTX 5060 Ti.")
+        print(f"  Train samples: {len(train_dataset)}")
+        print(f"  Val samples  : {len(val_dataset)}")
+        print(f"  First example keys: {list(train_dataset[0].keys())}")
+        print(f"  First message roles: {[m['role'] for m in train_dataset[0]['messages']]}")
+        if cfg["smoke_test"]:
+            print(f"  Mode: smoke test ({cfg['max_steps']} steps, no early stopping)")
+        elif cfg["early_stopping_enabled"]:
+            print(
+                f"  Mode: early stopping (max {cfg['num_train_epochs']} epochs, "
+                f"patience={cfg['early_stopping_patience']})"
+            )
+        else:
+            print(f"  Mode: fixed {cfg['num_train_epochs']} epochs (no early stopping)")
+        print("\nReady for GPU training.")
         return
 
     import torch
     from unsloth import FastLanguageModel, is_bfloat16_supported
     from unsloth.chat_templates import get_chat_template
     from trl import SFTTrainer
-    from transformers import TrainingArguments
+    from transformers import EarlyStoppingCallback, TrainingArguments
 
     adapter_out = ROOT / cfg["adapter_output_dir"]
     checkpoint_dir = ROOT / cfg["checkpoint_dir"]
     adapter_out.mkdir(parents=True, exist_ok=True)
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
-    # Save resolved config for reproducibility
     with open(adapter_out / "experiment_config.json", "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
 
@@ -207,7 +247,26 @@ def main():
         ]
         return {"text": texts}
 
-    dataset = dataset.map(formatting_prompts_func, batched=True)
+    train_dataset = train_dataset.map(formatting_prompts_func, batched=True)
+
+    eval_dataset = None
+    callbacks = []
+    if cfg["early_stopping_enabled"]:
+        print(f"--- Loading validation set for early stopping ---")
+        eval_dataset = load_json_dataset(val_data_path)
+        eval_dataset = eval_dataset.map(formatting_prompts_func, batched=True)
+        callbacks.append(
+            EarlyStoppingCallback(early_stopping_patience=cfg["early_stopping_patience"])
+        )
+        print(
+            f"  Max epochs: {cfg['num_train_epochs']}, "
+            f"patience: {cfg['early_stopping_patience']}, "
+            f"metric: {cfg['metric_for_best_model']}"
+        )
+    elif cfg["smoke_test"]:
+        print(f"--- Smoke test mode: {cfg['max_steps']} steps (no validation) ---")
+    else:
+        print(f"--- Training for {cfg['num_train_epochs']} epochs (no early stopping) ---")
 
     use_bf16 = is_bfloat16_supported()
     train_kwargs = dict(
@@ -223,26 +282,39 @@ def main():
         lr_scheduler_type=cfg["lr_scheduler_type"],
         seed=cfg["seed"],
         output_dir=str(checkpoint_dir),
-        save_steps=cfg["save_steps"],
         report_to="none",
     )
 
-    if cfg["max_steps"] > 0:
+    if cfg["early_stopping_enabled"]:
+        train_kwargs.update(
+            eval_strategy=cfg["evaluation_strategy"],
+            save_strategy=cfg["save_strategy"],
+            load_best_model_at_end=cfg["load_best_model_at_end"],
+            metric_for_best_model=cfg["metric_for_best_model"],
+            greater_is_better=cfg["greater_is_better"],
+            save_total_limit=cfg["save_total_limit"],
+            num_train_epochs=cfg["num_train_epochs"],
+        )
+    elif cfg["max_steps"] > 0:
         train_kwargs["max_steps"] = cfg["max_steps"]
+        train_kwargs["save_steps"] = cfg["save_steps"]
     else:
         train_kwargs["num_train_epochs"] = cfg["num_train_epochs"]
+        train_kwargs["save_steps"] = cfg["save_steps"]
 
     training_args = TrainingArguments(**train_kwargs)
 
     trainer = SFTTrainer(
         model=model,
         tokenizer=tokenizer,
-        train_dataset=dataset,
+        train_dataset=train_dataset,
+        eval_dataset=eval_dataset,
         dataset_text_field="text",
         max_seq_length=cfg["max_seq_length"],
         dataset_num_proc=cfg["dataset_num_proc"],
         packing=cfg["packing"],
         args=training_args,
+        callbacks=callbacks,
     )
 
     print("--- Starting training ---")
@@ -250,7 +322,12 @@ def main():
     runtime = trainer_stats.metrics.get("train_runtime", "N/A")
     print(f"Training finished in {runtime}s")
 
-    print(f"--- Saving adapter to {adapter_out} ---")
+    if cfg["early_stopping_enabled"] and trainer_stats.metrics:
+        eval_loss = trainer_stats.metrics.get("eval_loss")
+        if eval_loss is not None:
+            print(f"  Final eval_loss: {eval_loss:.4f}")
+
+    print(f"--- Saving best adapter to {adapter_out} ---")
     model.save_pretrained(str(adapter_out))
     tokenizer.save_pretrained(str(adapter_out))
     print("Done.")
