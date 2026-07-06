@@ -40,7 +40,7 @@ training_defaults:
   load_in_4bit: false
   learning_rate: 2.0e-4
   warmup_steps: 50
-  num_train_epochs: 3
+  num_train_epochs: 15          # upper bound; early stopping may finish sooner
   max_steps: -1
   optim: adamw_8bit
   weight_decay: 0.01
@@ -51,6 +51,15 @@ training_defaults:
   logging_steps: 10
   save_steps: 500
   effective_batch_size: 8
+  # Early stopping (disabled automatically when --max_steps is set)
+  early_stopping_enabled: true
+  early_stopping_patience: 3
+  evaluation_strategy: epoch
+  save_strategy: epoch
+  metric_for_best_model: eval_loss
+  greater_is_better: false
+  load_best_model_at_end: true
+  save_total_limit: 2
 
 paths:
   train_data: data/processed/train_full.jsonl
