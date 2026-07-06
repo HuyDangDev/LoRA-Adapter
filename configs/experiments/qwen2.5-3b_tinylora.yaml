@@ -1,0 +1,6 @@
+experiment_name: qwen2.5-3b_tinylora
+model: qwen2.5-3b
+adapter: tinylora
+adapter_output_dir: adapters/qwen2.5-3b/tinylora
+checkpoint_dir: outputs/checkpoints/qwen2.5-3b/tinylora
+log_dir: outputs/logs/qwen2.5-3b_tinylora

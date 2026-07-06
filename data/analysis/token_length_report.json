@@ -1,0 +1,27 @@
+{
+  "data_path": "data\\processed\\train_full.jsonl",
+  "tokenizer_id": "Qwen/Qwen2.5-1.5B-Instruct",
+  "num_examples": 28454,
+  "statistics": {
+    "min": 184,
+    "max": 2456,
+    "mean": 322.81,
+    "median_p50": 299,
+    "p75": 362,
+    "p90": 443,
+    "p95": 507,
+    "p99": 630
+  },
+  "overflow_counts": {
+    "over_1536": 7,
+    "over_2048": 7
+  },
+  "overflow_percent": {
+    "over_1536": 0.02,
+    "over_2048": 0.02
+  },
+  "recommendation": {
+    "suggested_max_seq_length": 1536,
+    "note": "For RTX 5060 Ti 15GB with LoRA bf16: use 2048 for 1.5B/3B if p99 <= 2048; otherwise truncate or filter long samples."
+  }
+}

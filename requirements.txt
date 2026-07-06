@@ -1,0 +1,19 @@
+# Data & config
+datasets>=2.19.0
+transformers>=4.51.3
+trl>=0.9.0
+peft>=0.18.0
+accelerate>=0.34.0
+pyyaml>=6.0
+numpy>=1.26.0
+
+# GPU training (train_unsloth.py)
+# Windows: install PyTorch with CUDA first, then the rest:
+#   pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu124
+#   pip install -r requirements.txt
+unsloth>=2025.12.0
+unsloth_zoo>=2025.12.0
+bitsandbytes>=0.43.0
+
+# torch is required by unsloth (install separately with CUDA wheel on Windows if needed)
+torch>=2.4.0

@@ -1,0 +1,6 @@
+experiment_name: qwen2.5-1.5b_dora
+model: qwen2.5-1.5b
+adapter: dora
+adapter_output_dir: adapters/qwen2.5-1.5b/dora
+checkpoint_dir: outputs/checkpoints/qwen2.5-1.5b/dora
+log_dir: outputs/logs/qwen2.5-1.5b_dora

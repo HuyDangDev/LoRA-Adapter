@@ -1,0 +1,59 @@
+# Base model registry for ViQuAD fine-tuning experiments
+# Hardware target: RTX 5060 Ti 15GB — LoRA bf16 (no 4-bit quantization)
+
+models:
+  qwen2.5-1.5b:
+    model_id: unsloth/Qwen2.5-1.5B-Instruct
+    hf_tokenizer_id: Qwen/Qwen2.5-1.5B-Instruct
+    max_seq_length: 2048
+    per_device_train_batch_size: 4
+    gradient_accumulation_steps: 2
+
+  qwen2.5-3b:
+    model_id: unsloth/Qwen2.5-3B-Instruct
+    hf_tokenizer_id: Qwen/Qwen2.5-3B-Instruct
+    max_seq_length: 2048
+    per_device_train_batch_size: 2
+    gradient_accumulation_steps: 4
+
+adapters:
+  lora:
+    type: lora
+    r: 16
+    lora_alpha: 32
+    use_dora: false
+
+  dora:
+    type: dora
+    r: 16
+    lora_alpha: 32
+    use_dora: true
+
+  tinylora:
+    type: tinylora
+    r: 2
+    u: 64
+    weight_tying: 0.0
+    projection_seed: 3407
+
+training_defaults:
+  load_in_4bit: false
+  learning_rate: 2.0e-4
+  warmup_steps: 50
+  num_train_epochs: 3
+  max_steps: -1
+  optim: adamw_8bit
+  weight_decay: 0.01
+  lr_scheduler_type: linear
+  seed: 3407
+  packing: false
+  dataset_num_proc: 2
+  logging_steps: 10
+  save_steps: 500
+  effective_batch_size: 8
+
+paths:
+  train_data: data/processed/train_full.jsonl
+  val_data: data/processed/val_full.jsonl
+  train_local_test: data/processed/train_local_test.jsonl
+  analysis_output: data/analysis/token_length_report.json

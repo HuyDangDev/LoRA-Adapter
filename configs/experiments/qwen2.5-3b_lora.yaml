@@ -1,0 +1,6 @@
+experiment_name: qwen2.5-3b_lora
+model: qwen2.5-3b
+adapter: lora
+adapter_output_dir: adapters/qwen2.5-3b/lora
+checkpoint_dir: outputs/checkpoints/qwen2.5-3b/lora
+log_dir: outputs/logs/qwen2.5-3b_lora
